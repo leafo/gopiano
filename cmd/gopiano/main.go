@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -105,7 +106,8 @@ func cmdPlay(args []string) error {
 	midiMatch := fs.String("midi", "", "only connect MIDI inputs whose name contains this")
 	outMatch := fs.String("out", "", "only connect to audio outputs whose name contains this")
 	latency := fs.Int("latency", 128, "buffer size in frames to force on PipeWire while running (0 = leave as is)")
-	gain := fs.Float64("gain", 0.5, "master gain")
+	gain := fs.Float64("gain", 1, "master gain")
+	boost := fs.Float64("boost", 0, "extra gain in dB (limiter prevents clipping)")
 	poly := fs.Int("poly", 96, "max simultaneous voices")
 	velSpread := fs.Float64("velspread", 3, "dB of volume range within each velocity layer")
 	fs.Parse(args)
@@ -133,7 +135,7 @@ func cmdPlay(args []string) error {
 
 	eng := engine.New(bank, client.SampleRate(), engine.Options{
 		Polyphony:   *poly,
-		Gain:        *gain,
+		Gain:        *gain * math.Pow(10, *boost/20),
 		VelSpreadDB: *velSpread,
 	})
 

@@ -16,6 +16,16 @@ const (
 	retriggerFadeMs = 30
 	stealFadeMs     = 10
 	panicFadeMs     = 5
+
+	// zero-latency stereo-linked soft-knee limiter
+	limiterThresh    = 0.70 // -3.1 dBFS; linear below this
+	limiterCeiling   = 0.95 // asymptotic target above threshold
+	limiterAttackMs  = 0.2
+	limiterHoldMs    = 10.0
+	limiterReleaseMs = 120.0
+
+	// soft-clipper safety ceiling for sub-ms attack overshoots
+	softClipKnee = 0.92
 )
 
 // used when the instrument has no volume envelope
@@ -53,6 +63,44 @@ type voice struct {
 	killStep float32 // per frame
 }
 
+type limiter struct {
+	env      float32
+	hold     int
+	holdFrms int
+	attack   float32
+	release  float32
+}
+
+func newLimiter(rate float64) limiter {
+	return limiter{
+		holdFrms: int(math.Round(limiterHoldMs * rate / 1000)),
+		attack:   float32(1 - math.Exp(-1/(limiterAttackMs*rate/1000))),
+		release:  float32(1 - math.Exp(-1/(limiterReleaseMs*rate/1000))),
+	}
+}
+
+func (lim *limiter) gain(peak float32) float32 {
+	if peak >= lim.env {
+		lim.env += (peak - lim.env) * lim.attack
+		lim.hold = lim.holdFrms
+	} else if lim.hold > 0 {
+		lim.hold--
+	} else {
+		lim.env += (peak - lim.env) * lim.release
+		if lim.env < 1e-6 {
+			lim.env = 0
+		}
+	}
+
+	if lim.env <= limiterThresh {
+		return 1
+	}
+	const head = limiterCeiling - limiterThresh
+	excess := lim.env - limiterThresh
+	target := limiterThresh + head*excess/(head+excess)
+	return target / lim.env
+}
+
 type Engine struct {
 	bank      *cache.Bank
 	rate      float64
@@ -64,6 +112,7 @@ type Engine struct {
 	polyphony int
 	gain      float32
 	velSpread float64
+	lim       limiter
 	pedal     bool
 	ageCount  uint64
 }
@@ -82,6 +131,7 @@ func New(bank *cache.Bank, outputRate int, opts Options) *Engine {
 		polyphony: opts.Polyphony,
 		gain:      float32(opts.Gain),
 		velSpread: opts.VelSpreadDB,
+		lim:       newLimiter(float64(outputRate)),
 	}
 
 	if e.env == nil || len(e.env.Points) == 0 {
@@ -304,6 +354,9 @@ func (e *Engine) ActiveVoices() int {
 
 // Render overwrites left and right (same length) with the next block of audio
 func (e *Engine) Render(left, right []float32) {
+	if len(left) == 0 {
+		return
+	}
 	clear(left)
 	clear(right)
 	for i := range e.voices {
@@ -312,8 +365,11 @@ func (e *Engine) Render(left, right []float32) {
 		}
 	}
 	for i := range left {
-		left[i] = clamp(left[i] * e.gain)
-		right[i] = clamp(right[i] * e.gain)
+		l := left[i] * e.gain
+		r := right[i] * e.gain
+		g := e.lim.gain(max(abs32(l), abs32(r)))
+		left[i] = softClip(l * g)
+		right[i] = softClip(r * g)
 	}
 }
 
@@ -399,12 +455,22 @@ func hermite(f float32, y0, y1, y2, y3 int16) float32 {
 	return (((c3*f+c2)*f+c1)*f + c0) * int16Scale
 }
 
-func clamp(x float32) float32 {
-	if x > 1 {
-		return 1
+func abs32(x float32) float32 {
+	if x < 0 {
+		return -x
 	}
-	if x < -1 {
-		return -1
+	return x
+}
+
+func softClip(x float32) float32 {
+	const head = 1 - softClipKnee
+	if x > softClipKnee {
+		d := x - softClipKnee
+		return softClipKnee + head*d/(head+d)
+	}
+	if x < -softClipKnee {
+		d := -x - softClipKnee
+		return -(softClipKnee + head*d/(head+d))
 	}
 	return x
 }

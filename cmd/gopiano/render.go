@@ -65,7 +65,8 @@ func cmdRender(args []string) error {
 	path := fs.String("cache", cache.DefaultPath(), "cache file from import")
 	out := fs.String("o", "gopiano-test.wav", "output WAV file")
 	rate := fs.Int("rate", 48000, "output sample rate")
-	gain := fs.Float64("gain", 0.5, "master gain")
+	gain := fs.Float64("gain", 1, "master gain")
+	boost := fs.Float64("boost", 0, "extra gain in dB (limiter prevents clipping)")
 	fs.Parse(args)
 
 	bank, err := cache.Load(*path)
@@ -74,7 +75,10 @@ func cmdRender(args []string) error {
 	}
 	defer bank.Close()
 
-	eng := engine.New(bank, *rate, engine.Options{Gain: *gain, VelSpreadDB: 3})
+	eng := engine.New(bank, *rate, engine.Options{
+		Gain:        *gain * math.Pow(10, *boost/20),
+		VelSpreadDB: 3,
+	})
 	events := testSequence()
 	length := events[len(events)-1].at + 3
 

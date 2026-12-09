@@ -48,7 +48,8 @@ Useful flags for `play`:
 - `-latency 128`: buffer size in frames. On PipeWire this sets the buffer
   size for everything else running too, as long as gopiano is open. Try 64;
   if you get xruns, go back up.
-- `-gain 0.5`: master volume.
+- `-gain 1`: master volume.
+- `-boost 0`: extra gain in dB (a zero-latency limiter prevents clipping).
 - `-poly 96`: maximum number of voices playing at once.
 - `-velspread 3`: dB of volume difference within each velocity layer, to
   smooth out the steps between layers. 0 turns it off.
